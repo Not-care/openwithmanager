@@ -4,6 +4,7 @@
     <string name="xposed_description">记录并管理系统“用其他应用打开”选择器中的应用和 Activity。</string>
     <string name="store_raw_uri">保存原始 URI</string>
     <string name="status_waiting">等待首次捕获 · 请确认 LSPosed 作用域或使用免重启刷新</string>
+    <string name="status_hook_loaded">Hook 已加载 · 尚未生成记录 · %1$s</string>
     <string name="status_working">工作正常 · 最近捕获 %1$s</string>
     <string name="status_working_source">工作正常 · 最近捕获 %1$s · %2$s</string>
 </resources>
