@@ -1,0 +1,10 @@
+/.gradle/
+/.toolchain/
+/local.properties
+/**/build/
+*.apk
+/.inspection/
+*.aab
+/.idea/
+*.iml
+/captures/
