@@ -9,17 +9,24 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.res.ColorStateList;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.text.Editable;
+import android.text.SpannableString;
+import android.text.Spanned;
 import android.text.TextWatcher;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.RelativeSizeSpan;
+import android.text.style.StyleSpan;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -90,7 +97,9 @@ public final class MainActivity extends Activity {
     private boolean diagnosticCollectionRunning;
     private String selectedGroup = OpenWithScenario.ALL;
     private final List<View> mainPages = new ArrayList<>();
-    private final List<Button> navigationButtons = new ArrayList<>();
+    private final List<LinearLayout> navigationItems = new ArrayList<>();
+    private final List<ImageView> navigationIcons = new ArrayList<>();
+    private final List<TextView> navigationLabels = new ArrayList<>();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -129,28 +138,19 @@ public final class MainActivity extends Activity {
     }
 
     private void buildInterface() {
-        getWindow().setStatusBarColor(getColor(R.color.app_surface));
-        getWindow().setNavigationBarColor(getColor(R.color.app_surface));
+        getWindow().setStatusBarColor(getColor(R.color.app_background));
+        getWindow().setNavigationBarColor(getColor(R.color.app_surface_container));
         getWindow().getDecorView().setSystemUiVisibility(
                 View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
 
         pageRoot = new LinearLayout(this);
         pageRoot.setOrientation(LinearLayout.VERTICAL);
         pageRoot.setBackgroundColor(getColor(R.color.app_background));
-        int horizontal = dp(16);
-        pageRoot.setPadding(horizontal, 0, horizontal, 0);
-        applySystemBarInsets(pageRoot, horizontal);
-
-        TextView title = text("打开方式管理", 24, R.color.app_text, true);
-        title.setPadding(0, dp(14), 0, 0);
-        pageRoot.addView(title, matchWrap());
-
-        TextView subtitle = text("查看选择器候选项并管理 Activity 组件", 13,
-                R.color.app_text_secondary, false);
-        subtitle.setPadding(0, dp(1), 0, dp(10));
-        pageRoot.addView(subtitle, matchWrap());
+        pageRoot.setPadding(0, 0, 0, 0);
+        applySystemBarInsets(pageRoot, 0);
 
         FrameLayout content = new FrameLayout(this);
+        content.setPadding(dp(16), 0, dp(16), 0);
         View managerPage = buildManagerPage();
         View logPage = buildLogPage();
         View settingsPage = buildSettingsPage();
@@ -166,7 +166,7 @@ public final class MainActivity extends Activity {
         pageRoot.addView(content, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         pageRoot.addView(buildBottomNavigation(), new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(58)));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(72)));
 
         setContentView(pageRoot);
         showPage(0);
@@ -180,30 +180,45 @@ public final class MainActivity extends Activity {
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         managerScroll.addView(content, matchWrap());
+        content.addView(pageHeader("组件管理", "查看打开方式候选项，逐项关闭或恢复 Activity"));
 
         LinearLayout statusPanel = new LinearLayout(this);
-        statusPanel.setOrientation(LinearLayout.VERTICAL);
-        statusPanel.setPadding(dp(12), dp(10), dp(12), dp(10));
-        statusPanel.setBackground(roundedBackground(
-                getColor(R.color.app_primary_soft), getColor(R.color.app_primary), 8));
-        TextView statusLabel = text("模块状态", 11, R.color.app_primary_dark, true);
-        statusPanel.addView(statusLabel, matchWrap());
-        statusText = text("等待首次捕获", 14, R.color.app_text, true);
-        statusText.setPadding(0, dp(2), 0, 0);
-        statusPanel.addView(statusText, matchWrap());
+        statusPanel.setOrientation(LinearLayout.HORIZONTAL);
+        statusPanel.setGravity(Gravity.CENTER_VERTICAL);
+        statusPanel.setPadding(dp(14), dp(10), dp(12), dp(10));
+        statusPanel.setBackground(rippleBackground(
+                getColor(R.color.app_primary_soft), Color.TRANSPARENT, 8,
+                getColor(R.color.app_primary)));
+        statusPanel.setClickable(true);
+        statusPanel.setFocusable(true);
+        statusPanel.setOnClickListener(view -> showDiagnostics());
+        TextView statusDot = text("●", 10, R.color.app_primary, false);
+        statusDot.setGravity(Gravity.CENTER);
+        statusPanel.addView(statusDot, new LinearLayout.LayoutParams(dp(22), dp(32)));
+        statusText = text("等待首次捕获", 13, R.color.app_primary_dark, true);
+        statusText.setPadding(dp(4), 0, dp(8), 0);
+        statusPanel.addView(statusText, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        ImageView statusArrow = iconView(R.drawable.ic_chevron_right,
+                getColor(R.color.app_primary_dark), 20);
+        statusPanel.addView(statusArrow, new LinearLayout.LayoutParams(dp(32), dp(32)));
         content.addView(statusPanel, matchWrap());
 
         LinearLayout quickActions = new LinearLayout(this);
         quickActions.setOrientation(LinearLayout.HORIZONTAL);
         quickActions.setPadding(0, dp(6), 0, dp(4));
         Button selfTestButton = compactButton("打开页测试");
+        applyButtonIcon(selfTestButton, R.drawable.ic_nav_manage,
+                getColor(R.color.app_primary_dark));
         selfTestButton.setOnClickListener(view -> showSelfTestMenu());
         quickActions.addView(quickActionGroup(selfTestButton, "打开页测试",
                         "选择一种文件类型并唤起系统打开方式页面。返回本应用后只保存记录，不自动显示结果。"),
-                new LinearLayout.LayoutParams(0, dp(48), 1f));
+                new LinearLayout.LayoutParams(0, dp(56), 1f));
         disabledComponentsButton = compactButton("组件恢复");
+        applyButtonIcon(disabledComponentsButton, R.drawable.ic_nav_settings,
+                getColor(R.color.app_primary_dark));
         disabledComponentsButton.setOnClickListener(view -> showDisabledComponents());
-        LinearLayout.LayoutParams disabledParams = new LinearLayout.LayoutParams(0, dp(48), 1f);
+        LinearLayout.LayoutParams disabledParams = new LinearLayout.LayoutParams(0, dp(56), 1f);
         disabledParams.setMarginStart(dp(8));
         quickActions.addView(quickActionGroup(disabledComponentsButton, "组件恢复",
                 "集中查看由本应用关闭的 Activity，可按应用图标和组件名称逐项恢复启用。"), disabledParams);
@@ -215,11 +230,16 @@ public final class MainActivity extends Activity {
         searchInput.setTextSize(15);
         searchInput.setTextColor(getColor(R.color.app_text));
         searchInput.setHintTextColor(getColor(R.color.app_text_secondary));
-        searchInput.setBackground(roundedBackground(Color.WHITE, getColor(R.color.app_divider), 8));
-        searchInput.setPadding(dp(12), 0, dp(12), 0);
+        searchInput.setBackground(roundedBackground(
+                getColor(R.color.app_surface_container_high), Color.TRANSPARENT, 28));
+        Drawable searchIcon = getDrawable(R.drawable.ic_search).mutate();
+        searchIcon.setTint(getColor(R.color.app_text_secondary));
+        searchInput.setCompoundDrawablesWithIntrinsicBounds(searchIcon, null, null, null);
+        searchInput.setCompoundDrawablePadding(dp(10));
+        searchInput.setPadding(dp(16), 0, dp(16), 0);
         LinearLayout.LayoutParams searchParams = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
-        searchParams.setMargins(0, dp(8), 0, dp(10));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(56));
+        searchParams.setMargins(0, dp(12), 0, dp(10));
         content.addView(searchInput, searchParams);
         searchInput.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
@@ -237,7 +257,7 @@ public final class MainActivity extends Activity {
         categoryTabs.setGravity(Gravity.CENTER_VERTICAL);
         categoryScroll.addView(categoryTabs, wrapWrap());
         content.addView(categoryScroll, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(44)));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
 
         LinearLayout resultHeader = new LinearLayout(this);
         resultHeader.setOrientation(LinearLayout.HORIZONTAL);
@@ -245,13 +265,18 @@ public final class MainActivity extends Activity {
         resultCountText = text("0 条记录", 12, R.color.app_text_secondary, false);
         resultHeader.addView(resultCountText, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        Button exportButton = compactButton("导出");
+        Button exportButton = compactIconButton(R.drawable.ic_download,
+                getColor(R.color.app_primary_dark), "导出当前分类记录");
         exportButton.setOnClickListener(view -> beginExport());
-        resultHeader.addView(exportButton, wrap48());
-        Button clearButton = compactButton("清空");
-        clearButton.setTextColor(getColor(R.color.app_accent));
+        resultHeader.addView(exportButton, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        Button clearButton = compactIconButton(R.drawable.ic_delete,
+                getColor(R.color.app_error), "清空当前分类记录");
+        clearButton.setTextColor(getColor(R.color.app_error));
+        clearButton.setBackground(rippleBackground(
+                Color.TRANSPARENT, Color.TRANSPARENT, 22,
+                getColor(R.color.app_error)));
         clearButton.setOnClickListener(view -> confirmClear());
-        resultHeader.addView(clearButton, wrap48());
+        resultHeader.addView(clearButton, new LinearLayout.LayoutParams(dp(44), dp(44)));
         content.addView(resultHeader, matchWrap());
 
         historyScroll = managerScroll;
@@ -263,6 +288,7 @@ public final class MainActivity extends Activity {
 
     private View buildLogPage() {
         LinearLayout content = verticalPageContent();
+        content.addView(pageHeader("日志", "先看错误摘要，需要排障时再进入调试功能"));
         content.addView(sectionTitle("错误日志", "优先查看这里，普通使用不需要读取系统原始日志"));
         content.addView(actionRow("错误日志", "模块错误、捕获失败和组件控制失败", "查看",
                 view -> showTextReport("错误日志", buildUserLogReport(true), true)));
@@ -278,10 +304,11 @@ public final class MainActivity extends Activity {
 
     private View buildSettingsPage() {
         LinearLayout content = verticalPageContent();
+        content.addView(pageHeader("设置", "调整记录、隐私、通知和模块刷新方式"));
         content.addView(sectionTitle("记录设置", "控制隐私、通知和历史保留数量"));
 
         Switch rawUriSwitch = settingSwitch(
-                "保存原始 URI", "关闭时会隐藏 URI 参数和片段",
+                getString(R.string.store_raw_uri), "关闭时会隐藏 URI 参数和片段",
                 settings.getBoolean(CaptureProvider.KEY_STORE_RAW_URI, false));
         rawUriSwitch.setOnCheckedChangeListener((button, checked) -> {
             settings.edit().putBoolean(CaptureProvider.KEY_STORE_RAW_URI, checked).apply();
@@ -314,6 +341,7 @@ public final class MainActivity extends Activity {
 
     private View buildAboutPage() {
         LinearLayout content = verticalPageContent();
+        content.addView(pageHeader("关于", "版本、设备环境与本地数据说明"));
         ImageView icon = new ImageView(this);
         icon.setImageResource(R.drawable.ic_launcher);
         icon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
@@ -336,6 +364,8 @@ public final class MainActivity extends Activity {
         content.addView(infoBlock("数据位置",
                 "捕获历史、设置与组件恢复清单只保存在本机应用数据中。"));
         Button copyEnvironment = compactButton("复制版本与设备信息");
+        applyButtonIcon(copyEnvironment, R.drawable.ic_nav_info,
+                getColor(R.color.app_primary_dark));
         copyEnvironment.setOnClickListener(view -> copyText("打开方式管理环境",
                 "打开方式管理 " + BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")\n"
                         + Build.MANUFACTURER + " " + Build.MODEL + "\nAndroid "
@@ -349,15 +379,34 @@ public final class MainActivity extends Activity {
         LinearLayout navigation = new LinearLayout(this);
         navigation.setOrientation(LinearLayout.HORIZONTAL);
         navigation.setGravity(Gravity.CENTER);
-        navigation.setPadding(0, dp(4), 0, dp(4));
+        navigation.setPadding(dp(8), dp(3), dp(8), dp(3));
+        navigation.setBackgroundColor(getColor(R.color.app_surface_container));
         String[] labels = {"管理", "日志", "设置", "关于"};
+        int[] icons = {R.drawable.ic_nav_manage, R.drawable.ic_nav_logs,
+                R.drawable.ic_nav_settings, R.drawable.ic_nav_info};
         for (int index = 0; index < labels.length; index++) {
             final int pageIndex = index;
-            Button button = compactButton(labels[index]);
-            button.setTextSize(13);
-            button.setOnClickListener(view -> showPage(pageIndex));
-            navigationButtons.add(button);
-            navigation.addView(button, new LinearLayout.LayoutParams(0, dp(50), 1f));
+            LinearLayout item = new LinearLayout(this);
+            item.setOrientation(LinearLayout.VERTICAL);
+            item.setGravity(Gravity.CENTER);
+            item.setPadding(dp(4), dp(2), dp(4), 0);
+            item.setClickable(true);
+            item.setFocusable(true);
+            item.setContentDescription(labels[index]);
+            item.setOnClickListener(view -> showPage(pageIndex));
+            ImageView icon = iconView(icons[index], getColor(R.color.app_text_secondary), 22);
+            icon.setPadding(dp(20), dp(5), dp(20), dp(5));
+            item.addView(icon, new LinearLayout.LayoutParams(dp(64), dp(32)));
+            TextView label = text(labels[index], 11, R.color.app_text_secondary, false);
+            label.setGravity(Gravity.CENTER);
+            item.addView(label, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(20)));
+            navigationItems.add(item);
+            navigationIcons.add(icon);
+            navigationLabels.add(label);
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(58), 1f);
+            params.setMargins(dp(2), 0, dp(2), 0);
+            navigation.addView(item, params);
         }
         return navigation;
     }
@@ -366,12 +415,32 @@ public final class MainActivity extends Activity {
         for (int index = 0; index < mainPages.size(); index++) {
             boolean selected = index == selectedIndex;
             mainPages.get(index).setVisibility(selected ? View.VISIBLE : View.GONE);
-            Button button = navigationButtons.get(index);
-            button.setTextColor(getColor(selected ? R.color.app_surface : R.color.app_text_secondary));
-            button.setBackground(roundedBackground(
-                    getColor(selected ? R.color.app_primary : R.color.app_surface),
-                    getColor(selected ? R.color.app_primary : R.color.app_divider), 8));
+            int foreground = getColor(selected ? R.color.app_primary_dark : R.color.app_text_secondary);
+            LinearLayout item = navigationItems.get(index);
+            item.setBackground(rippleBackground(
+                    getColor(R.color.app_surface_container), Color.TRANSPARENT, 8,
+                    getColor(R.color.app_primary)));
+            ImageView icon = navigationIcons.get(index);
+            icon.setColorFilter(foreground);
+            icon.setBackground(roundedBackground(
+                    getColor(selected ? R.color.app_primary_soft : R.color.app_surface_container),
+                    Color.TRANSPARENT, 20));
+            TextView label = navigationLabels.get(index);
+            label.setTextColor(foreground);
+            label.setTypeface(Typeface.DEFAULT, selected ? Typeface.BOLD : Typeface.NORMAL);
         }
+    }
+
+    private View pageHeader(String title, String subtitle) {
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.VERTICAL);
+        header.setPadding(0, dp(22), 0, dp(18));
+        header.addView(text(title, 28, R.color.app_text, true), matchWrap());
+        TextView summary = text(subtitle, 14, R.color.app_text_secondary, false);
+        summary.setPadding(0, dp(5), 0, 0);
+        summary.setLineSpacing(0f, 1.08f);
+        header.addView(summary, matchWrap());
+        return header;
     }
 
     private LinearLayout verticalPageContent() {
@@ -392,8 +461,8 @@ public final class MainActivity extends Activity {
     private View sectionTitle(String title, String summary) {
         LinearLayout block = new LinearLayout(this);
         block.setOrientation(LinearLayout.VERTICAL);
-        block.setPadding(0, dp(14), 0, dp(8));
-        block.addView(text(title, 17, R.color.app_text, true), matchWrap());
+        block.setPadding(dp(4), dp(18), dp(4), dp(8));
+        block.addView(text(title, 14, R.color.app_primary_dark, true), matchWrap());
         TextView detail = text(summary, 12, R.color.app_text_secondary, false);
         detail.setPadding(0, dp(2), 0, 0);
         block.addView(detail, matchWrap());
@@ -405,9 +474,21 @@ public final class MainActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(12), dp(8), dp(8), dp(8));
-        row.setBackground(roundedBackground(
-                Color.WHITE, getColor(R.color.app_divider), 8));
+        row.setPadding(dp(8), dp(10), dp(4), dp(10));
+        row.setBackground(rippleBackground(
+                getColor(R.color.app_background), Color.TRANSPARENT, 8,
+                getColor(R.color.app_primary)));
+        row.setClickable(true);
+        row.setFocusable(true);
+        row.setContentDescription(title + "，" + summary + "，" + action);
+        row.setOnClickListener(listener);
+        ImageView leading = new ImageView(this);
+        leading.setImageResource(featureIcon(title));
+        leading.setColorFilter(getColor(R.color.app_primary_dark));
+        leading.setPadding(dp(8), dp(8), dp(8), dp(8));
+        LinearLayout.LayoutParams leadingParams = new LinearLayout.LayoutParams(dp(36), dp(36));
+        leadingParams.setMarginEnd(dp(10));
+        row.addView(leading, leadingParams);
         LinearLayout labels = new LinearLayout(this);
         labels.setOrientation(LinearLayout.VERTICAL);
         labels.addView(text(title, 14, R.color.app_text, true), matchWrap());
@@ -417,15 +498,15 @@ public final class MainActivity extends Activity {
         row.addView(labels, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         Button information = informationButton(title, featureExplanation(title, summary));
-        row.addView(information, new LinearLayout.LayoutParams(dp(40), dp(40)));
-        Button button = compactButton(action);
-        button.setOnClickListener(listener);
-        row.addView(button, wrap48());
+        row.addView(information, new LinearLayout.LayoutParams(dp(36), dp(36)));
+        ImageView arrow = iconView(R.drawable.ic_chevron_right,
+                getColor(R.color.app_text_secondary), 20);
+        row.addView(arrow, new LinearLayout.LayoutParams(dp(28), dp(36)));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        params.setMargins(0, 0, 0, dp(8));
+        params.setMargins(0, 0, 0, dp(2));
         row.setLayoutParams(params);
-        row.setMinimumHeight(dp(68));
+        row.setMinimumHeight(dp(64));
         return row;
     }
 
@@ -434,27 +515,48 @@ public final class MainActivity extends Activity {
         LinearLayout group = new LinearLayout(this);
         group.setOrientation(LinearLayout.HORIZONTAL);
         group.setGravity(Gravity.CENTER_VERTICAL);
+        group.setPadding(dp(2), dp(2), dp(2), dp(2));
         group.setBackground(roundedBackground(
-                Color.WHITE, getColor(R.color.app_divider), 8));
-        group.addView(action, new LinearLayout.LayoutParams(0, dp(48), 1f));
+                getColor(R.color.app_surface_container), Color.TRANSPARENT, 8));
+        action.setBackground(rippleBackground(
+                Color.TRANSPARENT, Color.TRANSPARENT, 8, getColor(R.color.app_primary)));
+        group.addView(action, new LinearLayout.LayoutParams(0, dp(52), 1f));
         group.addView(informationButton(title, explanation),
                 new LinearLayout.LayoutParams(dp(40), dp(40)));
         return group;
     }
 
     private Button informationButton(String title, String explanation) {
-        Button button = compactButton("i");
-        button.setTextSize(14);
+        Button button = compactButton("");
+        applyButtonIcon(button, R.drawable.ic_nav_info, getColor(R.color.app_primary_dark));
+        button.setCompoundDrawablePadding(0);
+        button.setPadding(dp(8), 0, dp(8), 0);
         button.setContentDescription("查看" + title + "说明");
         button.setTooltipText("功能说明");
-        button.setBackground(roundedBackground(
-                getColor(R.color.app_primary_soft), getColor(R.color.app_primary), 8));
+        button.setBackground(rippleBackground(
+                Color.TRANSPARENT, Color.TRANSPARENT, 18,
+                getColor(R.color.app_primary)));
         button.setOnClickListener(view -> new AlertDialog.Builder(this)
                 .setTitle(title + "说明")
                 .setMessage(explanation)
                 .setPositiveButton("知道了", null)
                 .show());
         return button;
+    }
+
+    private int featureIcon(String title) {
+        switch (title) {
+            case "错误日志":
+            case "全部日志":
+            case "当前运行状态":
+            case "调试功能":
+                return R.drawable.ic_nav_logs;
+            case "历史记录上限":
+            case "免重启刷新模块":
+                return R.drawable.ic_nav_settings;
+            default:
+                return R.drawable.ic_nav_info;
+        }
     }
 
     private String featureExplanation(String title, String summary) {
@@ -500,17 +602,27 @@ public final class MainActivity extends Activity {
 
     private Switch settingSwitch(String title, String summary, boolean checked) {
         Switch toggle = new Switch(this);
-        toggle.setText(title + "\n" + summary);
+        String content = title + "\n" + summary;
+        SpannableString styled = new SpannableString(content);
+        styled.setSpan(new StyleSpan(Typeface.BOLD), 0, title.length(),
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        styled.setSpan(new ForegroundColorSpan(getColor(R.color.app_text_secondary)),
+                title.length() + 1, content.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        styled.setSpan(new RelativeSizeSpan(0.86f), title.length() + 1, content.length(),
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        toggle.setText(styled);
         toggle.setTextSize(14);
         toggle.setTextColor(getColor(R.color.app_text));
         toggle.setGravity(Gravity.CENTER_VERTICAL);
+        toggle.setLetterSpacing(0f);
         toggle.setChecked(checked);
-        toggle.setPadding(dp(12), dp(7), dp(8), dp(7));
-        toggle.setBackground(roundedBackground(
-                Color.WHITE, getColor(R.color.app_divider), 8));
+        toggle.setPadding(dp(8), dp(8), dp(8), dp(8));
+        toggle.setBackground(rippleBackground(
+                getColor(R.color.app_background), Color.TRANSPARENT, 8,
+                getColor(R.color.app_primary)));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(68));
-        params.setMargins(0, 0, 0, dp(8));
+        params.setMargins(0, 0, 0, dp(2));
         toggle.setLayoutParams(params);
         return toggle;
     }
@@ -518,9 +630,9 @@ public final class MainActivity extends Activity {
     private View infoBlock(String title, String value) {
         LinearLayout block = new LinearLayout(this);
         block.setOrientation(LinearLayout.VERTICAL);
-        block.setPadding(dp(12), dp(10), dp(12), dp(10));
+        block.setPadding(dp(12), dp(11), dp(12), dp(11));
         block.setBackground(roundedBackground(
-                Color.WHITE, getColor(R.color.app_divider), 8));
+                getColor(R.color.app_surface_container), Color.TRANSPARENT, 8));
         block.addView(text(title, 13, R.color.app_text, true), matchWrap());
         TextView detail = text(value, 13, R.color.app_text_secondary, false);
         detail.setPadding(0, dp(3), 0, 0);
@@ -528,7 +640,7 @@ public final class MainActivity extends Activity {
         block.addView(detail, matchWrap());
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        params.setMargins(0, 0, 0, dp(8));
+        params.setMargins(0, 0, 0, dp(6));
         block.setLayoutParams(params);
         return block;
     }
@@ -580,10 +692,12 @@ public final class MainActivity extends Activity {
             int count = OpenWithScenario.ALL.equals(group) ? sessions.size() : countGroup(group);
             boolean selected = group.equals(selectedGroup);
             Button tab = compactButton(OpenWithScenario.labelFor(group) + " " + count);
-            tab.setTextColor(getColor(selected ? R.color.app_surface : R.color.app_primary_dark));
-            tab.setBackground(roundedBackground(
-                    getColor(selected ? R.color.app_primary : R.color.app_surface),
-                    getColor(selected ? R.color.app_primary : R.color.app_divider), 8));
+            tab.setTextColor(getColor(selected ? R.color.app_primary_dark : R.color.app_text_secondary));
+            tab.setBackground(rippleBackground(
+                    getColor(selected ? R.color.app_primary_soft : R.color.app_surface_container),
+                    getColor(selected ? R.color.app_primary : R.color.app_divider), 8,
+                    getColor(R.color.app_primary)));
+            tab.setTypeface(Typeface.DEFAULT, selected ? Typeface.BOLD : Typeface.NORMAL);
             tab.setOnClickListener(view -> {
                 selectedGroup = group;
                 renderGroupTabs();
@@ -614,7 +728,7 @@ public final class MainActivity extends Activity {
             if (lastPing > 0L) {
                 String hookPackage = settings.getString(
                         CaptureProvider.KEY_LAST_PING_PACKAGE, "未知进程");
-                statusText.setText("Hook 已加载 · 尚未生成记录 · " + hookPackage);
+                statusText.setText(getString(R.string.status_hook_loaded, hookPackage));
             } else {
                 statusText.setText(R.string.status_waiting);
             }
@@ -1174,8 +1288,9 @@ public final class MainActivity extends Activity {
     private View createSessionCard(CaptureSession session) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(14), dp(12), dp(14), dp(12));
-        card.setBackground(roundedBackground(Color.WHITE, getColor(R.color.app_divider), 8));
+        card.setPadding(dp(16), dp(14), dp(16), dp(12));
+        card.setBackground(roundedBackground(
+                getColor(R.color.app_surface_container), Color.TRANSPARENT, 8));
         LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         cardParams.setMargins(0, 0, 0, dp(10));
@@ -1190,8 +1305,16 @@ public final class MainActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         TextView count = text(OpenWithScenario.labelFor(session.group) + " · "
                         + session.candidates.size() + " 个 Activity",
-                13, session.candidates.isEmpty() ? R.color.app_warning : R.color.app_primary, true);
-        heading.addView(count, wrapWrap());
+                11, session.candidates.isEmpty() ? R.color.app_warning : R.color.app_primary_dark,
+                true);
+        count.setPadding(dp(8), dp(4), dp(8), dp(4));
+        count.setBackground(roundedBackground(
+                getColor(session.candidates.isEmpty()
+                        ? R.color.app_accent_soft : R.color.app_primary_soft),
+                Color.TRANSPARENT, 12));
+        LinearLayout.LayoutParams countParams = wrapWrap();
+        countParams.setMarginStart(dp(8));
+        heading.addView(count, countParams);
         card.addView(heading, matchWrap());
 
         String intentSummary = valueOr(session.action, "无 action");
@@ -1215,13 +1338,23 @@ public final class MainActivity extends Activity {
         actions.setGravity(Gravity.CENTER_VERTICAL);
         actions.setPadding(0, dp(6), 0, 0);
         Button read = compactButton("阅读");
+        applyButtonIcon(read, R.drawable.ic_read, getColor(R.color.app_primary_dark));
+        read.setBackground(rippleBackground(
+                Color.TRANSPARENT, Color.TRANSPARENT, 8, getColor(R.color.app_primary)));
         read.setOnClickListener(view -> showSessionReport(session));
-        actions.addView(read, new LinearLayout.LayoutParams(0, dp(48), 1f));
+        actions.addView(read, actionCellParams(false));
         Button export = compactButton("导出");
+        applyButtonIcon(export, R.drawable.ic_download, getColor(R.color.app_primary_dark));
+        export.setBackground(rippleBackground(
+                Color.TRANSPARENT, Color.TRANSPARENT, 8, getColor(R.color.app_primary)));
         export.setOnClickListener(view -> beginSessionExport(session));
-        actions.addView(export, new LinearLayout.LayoutParams(0, dp(48), 1f));
+        actions.addView(export, actionCellParams(true));
         Button expand = compactButton(expandedSessions.contains(session.id) ? "收起管理" : "管理组件");
-        actions.addView(expand, new LinearLayout.LayoutParams(0, dp(48), 1f));
+        applyButtonIcon(expand, R.drawable.ic_nav_manage, getColor(R.color.app_primary_dark));
+        expand.setBackground(rippleBackground(
+                getColor(R.color.app_primary_soft), Color.TRANSPARENT, 8,
+                getColor(R.color.app_primary)));
+        actions.addView(expand, actionCellParams(true));
         card.addView(actions, matchWrap());
 
         LinearLayout details = new LinearLayout(this);
@@ -1283,9 +1416,23 @@ public final class MainActivity extends Activity {
 
     private View createCandidateRow(CandidateActivity candidate, int number) {
         LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, dp(9), 0, dp(9));
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setPadding(0, dp(8), 0, dp(8));
+        row.setBackgroundColor(Color.TRANSPARENT);
+        LinearLayout.LayoutParams rowLayout = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rowLayout.setMargins(0, 0, 0, 0);
+        row.setLayoutParams(rowLayout);
+
+        View separator = new View(this);
+        separator.setBackgroundColor(getColor(R.color.app_divider));
+        row.addView(separator, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+
+        LinearLayout identity = new LinearLayout(this);
+        identity.setOrientation(LinearLayout.HORIZONTAL);
+        identity.setGravity(Gravity.CENTER_VERTICAL);
+        identity.setPadding(0, dp(10), 0, 0);
 
         ImageView icon = new ImageView(this);
         icon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
@@ -1295,7 +1442,7 @@ public final class MainActivity extends Activity {
         } else {
             icon.setImageResource(R.drawable.ic_launcher);
         }
-        row.addView(icon, new LinearLayout.LayoutParams(dp(38), dp(38)));
+        identity.addView(icon, new LinearLayout.LayoutParams(dp(40), dp(40)));
 
         LinearLayout labels = new LinearLayout(this);
         labels.setOrientation(LinearLayout.VERTICAL);
@@ -1314,16 +1461,18 @@ public final class MainActivity extends Activity {
                 + " · " + valueOr(candidate.source, "未知来源");
         TextView meta = text(attributes, 11, R.color.app_text_secondary, false);
         labels.addView(meta, matchWrap());
-        row.addView(labels, new LinearLayout.LayoutParams(0,
+        identity.addView(labels, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(identity, matchWrap());
 
         LinearLayout candidateActions = new LinearLayout(this);
-        candidateActions.setOrientation(LinearLayout.VERTICAL);
-        candidateActions.setGravity(Gravity.CENTER_HORIZONTAL);
+        candidateActions.setOrientation(LinearLayout.HORIZONTAL);
+        candidateActions.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
+        candidateActions.setPadding(0, dp(8), 0, 0);
 
         boolean enabledNow = !ComponentController.isDisabled(this, candidate);
         Switch enabledSwitch = new Switch(this);
-        enabledSwitch.setTextSize(11);
+        enabledSwitch.setTextSize(12);
         enabledSwitch.setTextColor(getColor(enabledNow
                 ? R.color.app_primary_dark : R.color.app_warning));
         setComponentSwitchState(enabledSwitch, enabledNow);
@@ -1338,14 +1487,19 @@ public final class MainActivity extends Activity {
                 confirmComponentStateChange(candidate, desiredEnabled, (Switch) button);
             }
         });
-        candidateActions.addView(enabledSwitch, wrapWrap());
+        candidateActions.addView(enabledSwitch, new LinearLayout.LayoutParams(
+                0, dp(44), 1f));
 
         Button copy = compactButton("复制");
+        applyButtonIcon(copy, R.drawable.ic_read, getColor(R.color.app_primary_dark));
         copy.setContentDescription("复制包名和 Activity");
         copy.setTooltipText("复制包名和 Activity 完整类名");
         copy.setOnClickListener(view -> copyText("Activity 组件", candidate.componentName()));
-        candidateActions.addView(copy, wrap48());
-        row.addView(candidateActions, wrapWrap());
+        LinearLayout.LayoutParams copyParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(44));
+        copyParams.setMarginStart(dp(8));
+        candidateActions.addView(copy, copyParams);
+        row.addView(candidateActions, matchWrap());
         return row;
     }
 
@@ -1449,8 +1603,9 @@ public final class MainActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(10), dp(10), dp(8), dp(10));
-        row.setBackground(roundedBackground(Color.WHITE, getColor(R.color.app_divider), 8));
+        row.setPadding(dp(12), dp(12), dp(10), dp(12));
+        row.setBackground(roundedBackground(
+                getColor(R.color.app_surface_container), Color.TRANSPARENT, 8));
         LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         rowParams.setMargins(0, 0, 0, dp(8));
@@ -1484,6 +1639,15 @@ public final class MainActivity extends Activity {
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         Button action = compactButton(disabled ? "恢复启用" : "移除记录");
+        applyButtonIcon(action,
+                disabled ? R.drawable.ic_nav_settings : R.drawable.ic_delete,
+                getColor(disabled ? R.color.app_primary_dark : R.color.app_error));
+        if (!disabled) {
+            action.setTextColor(getColor(R.color.app_error));
+            action.setBackground(rippleBackground(
+                    getColor(R.color.app_error_soft), Color.TRANSPARENT, 22,
+                    getColor(R.color.app_error)));
+        }
         action.setOnClickListener(view -> {
             if (!ComponentController.isDisabled(this, candidate)) {
                 ComponentController.forgetDisabled(this, candidate);
@@ -1712,6 +1876,7 @@ public final class MainActivity extends Activity {
         view.setTextSize(sizeSp);
         view.setTextColor(getColor(colorResource));
         view.setGravity(Gravity.CENTER_VERTICAL);
+        view.setLetterSpacing(0f);
         if (bold) {
             view.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         }
@@ -1724,6 +1889,17 @@ public final class MainActivity extends Activity {
         return view;
     }
 
+    private ImageView iconView(int drawableRes, int tintColor, int sizeDp) {
+        ImageView view = new ImageView(this);
+        Drawable icon = getDrawable(drawableRes).mutate();
+        icon.setTint(tintColor);
+        view.setImageDrawable(icon);
+        view.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        view.setMinimumWidth(dp(sizeDp));
+        view.setMinimumHeight(dp(sizeDp));
+        return view;
+    }
+
     private Button compactButton(String label) {
         Button button = new Button(this);
         button.setText(label);
@@ -1731,9 +1907,46 @@ public final class MainActivity extends Activity {
         button.setTextColor(getColor(R.color.app_primary_dark));
         button.setMinWidth(0);
         button.setMinimumWidth(0);
+        button.setMinHeight(0);
+        button.setMinimumHeight(0);
         button.setAllCaps(false);
+        button.setLetterSpacing(0f);
+        button.setGravity(Gravity.CENTER);
+        button.setElevation(0f);
+        button.setStateListAnimator(null);
         button.setPadding(dp(10), 0, dp(10), 0);
+        button.setBackground(rippleBackground(
+                getColor(R.color.app_primary_soft), Color.TRANSPARENT, 24,
+                getColor(R.color.app_primary)));
         return button;
+    }
+
+    private Button compactIconButton(int drawableRes, int tintColor, String description) {
+        Button button = compactButton("");
+        applyButtonIcon(button, drawableRes, tintColor);
+        button.setCompoundDrawablePadding(0);
+        button.setPadding(dp(10), 0, dp(10), 0);
+        button.setContentDescription(description);
+        button.setTooltipText(description);
+        button.setBackground(rippleBackground(
+                Color.TRANSPARENT, Color.TRANSPARENT, 22, getColor(R.color.app_primary)));
+        return button;
+    }
+
+    private void applyButtonIcon(Button button, int drawableRes, int tintColor) {
+        Drawable icon = getDrawable(drawableRes).mutate();
+        icon.setTint(tintColor);
+        icon.setBounds(0, 0, dp(18), dp(18));
+        button.setCompoundDrawables(icon, null, null, null);
+        button.setCompoundDrawablePadding(dp(6));
+    }
+
+    private RippleDrawable rippleBackground(
+            int fillColor, int strokeColor, int radiusDp, int rippleColor) {
+        GradientDrawable content = roundedBackground(fillColor, strokeColor, radiusDp);
+        int pressedColor = Color.argb(42, Color.red(rippleColor),
+                Color.green(rippleColor), Color.blue(rippleColor));
+        return new RippleDrawable(ColorStateList.valueOf(pressedColor), content, null);
     }
 
     private GradientDrawable roundedBackground(int fillColor, int strokeColor, int radiusDp) {
@@ -1756,6 +1969,14 @@ public final class MainActivity extends Activity {
 
     private LinearLayout.LayoutParams wrap48() {
         return new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48));
+    }
+
+    private LinearLayout.LayoutParams actionCellParams(boolean withStartMargin) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, dp(44), 1f);
+        if (withStartMargin) {
+            params.setMarginStart(dp(6));
+        }
+        return params;
     }
 
     private int dp(int value) {
