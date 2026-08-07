@@ -20,6 +20,8 @@ import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.Editable;
 import android.text.SpannableString;
 import android.text.Spanned;
@@ -63,9 +65,11 @@ import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
@@ -73,6 +77,9 @@ public final class MainActivity extends Activity {
     private static final int REQUEST_NOTIFICATIONS = 101;
     private static final int REQUEST_EXPORT = 102;
     private static final int REQUEST_SELF_TEST = 103;
+    private static final int HISTORY_BATCH_SIZE = 30;
+    private static final int RECOVERY_BATCH_SIZE = 25;
+    private static final long SEARCH_RENDER_DELAY_MS = 180L;
     private static final String KEY_SELF_TEST_STARTED_AT = "self_test_started_at";
     private static final String KEY_SELF_TEST_KIND = "self_test_kind";
     private static final SimpleDateFormat DATE_TIME =
@@ -92,9 +99,18 @@ public final class MainActivity extends Activity {
     private EditText searchInput;
     private final List<CaptureSession> sessions = new ArrayList<>();
     private final Set<Long> expandedSessions = new HashSet<>();
+    private final Map<String, Drawable.ConstantState> activityIconCache = new HashMap<>();
+    private final Handler uiHandler = new Handler(Looper.getMainLooper());
+    private final Runnable historySearchRender = () -> {
+        historyVisibleLimit = HISTORY_BATCH_SIZE;
+        renderHistory();
+    };
     private String pendingExportText;
     private long focusedSessionId = -1L;
     private boolean diagnosticCollectionRunning;
+    private int historyLoadGeneration;
+    private int historyVisibleLimit = HISTORY_BATCH_SIZE;
+    private int disabledComponentCount;
     private String selectedGroup = OpenWithScenario.ALL;
     private final List<View> mainPages = new ArrayList<>();
     private final List<LinearLayout> navigationItems = new ArrayList<>();
@@ -244,7 +260,8 @@ public final class MainActivity extends Activity {
         searchInput.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
-                renderHistory();
+                uiHandler.removeCallbacks(historySearchRender);
+                uiHandler.postDelayed(historySearchRender, SEARCH_RENDER_DELAY_MS);
             }
             @Override public void afterTextChanged(Editable s) { }
         });
@@ -663,11 +680,26 @@ public final class MainActivity extends Activity {
     }
 
     private void reloadHistory() {
-        sessions.clear();
-        sessions.addAll(database.list(200));
-        updateStatus();
-        renderGroupTabs();
-        renderHistory();
+        int generation = ++historyLoadGeneration;
+        historyVisibleLimit = HISTORY_BATCH_SIZE;
+        if (resultCountText != null) {
+            resultCountText.setText("正在加载记录…");
+        }
+        new Thread(() -> {
+            List<CaptureSession> loadedSessions = database.list(200);
+            int loadedDisabledCount = ComponentController.rememberedDisabled(this).size();
+            runOnUiThread(() -> {
+                if (generation != historyLoadGeneration || isFinishing() || isDestroyed()) {
+                    return;
+                }
+                sessions.clear();
+                sessions.addAll(loadedSessions);
+                disabledComponentCount = loadedDisabledCount;
+                updateStatus();
+                renderGroupTabs();
+                renderHistory();
+            });
+        }, "OpenWithMonitor-history-load").start();
     }
 
     private void renderGroupTabs() {
@@ -700,6 +732,7 @@ public final class MainActivity extends Activity {
             tab.setTypeface(Typeface.DEFAULT, selected ? Typeface.BOLD : Typeface.NORMAL);
             tab.setOnClickListener(view -> {
                 selectedGroup = group;
+                historyVisibleLimit = HISTORY_BATCH_SIZE;
                 renderGroupTabs();
                 renderHistory();
             });
@@ -1242,6 +1275,7 @@ public final class MainActivity extends Activity {
         historyContainer.removeAllViews();
         String query = searchInput.getText().toString().trim().toLowerCase(Locale.ROOT);
         int visible = 0;
+        int matched = 0;
         int groupTotal = 0;
         View focusedView = null;
         for (CaptureSession session : sessions) {
@@ -1253,6 +1287,10 @@ public final class MainActivity extends Activity {
             if (!session.matches(query)) {
                 continue;
             }
+            matched++;
+            if (visible >= historyVisibleLimit && session.id != focusedSessionId) {
+                continue;
+            }
             View card = createSessionCard(session);
             historyContainer.addView(card);
             visible++;
@@ -1260,12 +1298,15 @@ public final class MainActivity extends Activity {
                 focusedView = card;
             }
         }
-        resultCountText.setText(query.isEmpty()
-                ? OpenWithScenario.labelFor(selectedGroup) + " · " + groupTotal + " 条记录"
-                : "找到 " + visible + " 条记录");
-        int disabledCount = ComponentController.rememberedDisabled(this).size();
-        disabledComponentsButton.setText(disabledCount > 0
-                ? "组件恢复 " + disabledCount : "组件恢复");
+        if (visible < matched) {
+            resultCountText.setText("显示 " + visible + " / " + matched + " 条记录");
+        } else {
+            resultCountText.setText(query.isEmpty()
+                    ? OpenWithScenario.labelFor(selectedGroup) + " · " + groupTotal + " 条记录"
+                    : "找到 " + matched + " 条记录");
+        }
+        disabledComponentsButton.setText(disabledComponentCount > 0
+                ? "组件恢复 " + disabledComponentCount : "组件恢复");
 
         if (visible == 0) {
             TextView empty = text(query.isEmpty()
@@ -1276,6 +1317,21 @@ public final class MainActivity extends Activity {
             empty.setGravity(Gravity.CENTER);
             empty.setPadding(dp(24), dp(72), dp(24), dp(72));
             historyContainer.addView(empty, matchWrap());
+        }
+
+        if (visible < matched) {
+            int nextCount = Math.min(HISTORY_BATCH_SIZE, matched - visible);
+            Button loadMore = compactButton("继续显示 " + nextCount + " 条");
+            applyButtonIcon(loadMore, R.drawable.ic_nav_manage,
+                    getColor(R.color.app_primary_dark));
+            loadMore.setOnClickListener(view -> {
+                historyVisibleLimit += HISTORY_BATCH_SIZE;
+                renderHistory();
+            });
+            LinearLayout.LayoutParams moreParams = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
+            moreParams.setMargins(0, dp(2), 0, dp(12));
+            historyContainer.addView(loadMore, moreParams);
         }
 
         if (focusedView != null) {
@@ -1349,6 +1405,12 @@ public final class MainActivity extends Activity {
                 Color.TRANSPARENT, Color.TRANSPARENT, 8, getColor(R.color.app_primary)));
         export.setOnClickListener(view -> beginSessionExport(session));
         actions.addView(export, actionCellParams(true));
+        Button delete = compactIconButton(R.drawable.ic_delete,
+                getColor(R.color.app_error), "删除这条记录");
+        delete.setOnClickListener(view -> confirmDeleteSession(session));
+        LinearLayout.LayoutParams deleteParams = new LinearLayout.LayoutParams(dp(44), dp(44));
+        deleteParams.setMarginStart(dp(6));
+        actions.addView(delete, deleteParams);
         Button expand = compactButton(expandedSessions.contains(session.id) ? "收起管理" : "管理组件");
         applyButtonIcon(expand, R.drawable.ic_nav_manage, getColor(R.color.app_primary_dark));
         expand.setBackground(rippleBackground(
@@ -1359,9 +1421,14 @@ public final class MainActivity extends Activity {
 
         LinearLayout details = new LinearLayout(this);
         details.setOrientation(LinearLayout.VERTICAL);
-        details.setVisibility(expandedSessions.contains(session.id) ? View.VISIBLE : View.GONE);
+        boolean initiallyExpanded = expandedSessions.contains(session.id);
+        details.setVisibility(initiallyExpanded ? View.VISIBLE : View.GONE);
         card.addView(details, matchWrap());
-        populateDetails(details, session);
+        boolean[] detailsPopulated = {false};
+        if (initiallyExpanded) {
+            populateDetails(details, session);
+            detailsPopulated[0] = true;
+        }
 
         expand.setOnClickListener(view -> {
             if (expandedSessions.remove(session.id)) {
@@ -1369,11 +1436,36 @@ public final class MainActivity extends Activity {
                 expand.setText("管理组件");
             } else {
                 expandedSessions.add(session.id);
+                if (!detailsPopulated[0]) {
+                    populateDetails(details, session);
+                    detailsPopulated[0] = true;
+                }
                 details.setVisibility(View.VISIBLE);
                 expand.setText("收起管理");
             }
         });
         return card;
+    }
+
+    private void confirmDeleteSession(CaptureSession session) {
+        new AlertDialog.Builder(this)
+                .setTitle("删除这条记录？")
+                .setMessage(DATE_TIME.format(new Date(session.capturedAt)) + "\n"
+                        + OpenWithScenario.labelFor(session.group) + " · "
+                        + session.candidates.size() + " 个 Activity\n\n"
+                        + "只删除这条监测记录，不会修改任何应用或 Activity 状态。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("删除", (dialog, which) -> {
+                    boolean deleted = database.delete(session.id);
+                    if (deleted) {
+                        expandedSessions.remove(session.id);
+                        reloadHistory();
+                        Toast.makeText(this, "记录已删除", Toast.LENGTH_SHORT).show();
+                    } else {
+                        Toast.makeText(this, "记录不存在或已被删除", Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .show();
     }
 
     private void showSessionReport(CaptureSession session) {
@@ -1575,31 +1667,130 @@ public final class MainActivity extends Activity {
     }
 
     private void showDisabledComponents() {
-        List<CandidateActivity> components = ComponentController.rememberedDisabled(this);
+        ArrayList<CandidateActivity> components = new ArrayList<>(
+                ComponentController.rememberedDisabled(this));
         if (components.isEmpty()) {
             Toast.makeText(this, "没有由本应用关闭的组件", Toast.LENGTH_SHORT).show();
             return;
         }
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(12), dp(4), dp(12), dp(12));
+
+        EditText recoverySearch = new EditText(this);
+        recoverySearch.setSingleLine(true);
+        recoverySearch.setHint("搜索应用名、包名或 Activity");
+        recoverySearch.setTextSize(14);
+        recoverySearch.setTextColor(getColor(R.color.app_text));
+        recoverySearch.setHintTextColor(getColor(R.color.app_text_secondary));
+        recoverySearch.setBackground(roundedBackground(
+                getColor(R.color.app_surface_container_high), Color.TRANSPARENT, 24));
+        Drawable searchIcon = getDrawable(R.drawable.ic_search).mutate();
+        searchIcon.setTint(getColor(R.color.app_text_secondary));
+        recoverySearch.setCompoundDrawablesWithIntrinsicBounds(searchIcon, null, null, null);
+        recoverySearch.setCompoundDrawablePadding(dp(8));
+        recoverySearch.setPadding(dp(14), 0, dp(14), 0);
+        content.addView(recoverySearch, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(50)));
+
+        TextView resultSummary = text("", 12, R.color.app_text_secondary, false);
+        LinearLayout.LayoutParams summaryParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        summaryParams.setMargins(dp(4), dp(10), dp(4), dp(6));
+        content.addView(resultSummary, summaryParams);
+
         LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
-        list.setPadding(dp(12), dp(4), dp(12), dp(12));
         ScrollView scroll = new ScrollView(this);
         scroll.addView(list, matchWrap());
+        content.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         AlertDialog[] dialogHolder = new AlertDialog[1];
-        for (CandidateActivity candidate : components) {
-            list.addView(createRecoveryRow(candidate, list, dialogHolder));
-        }
+        Runnable[] renderResults = new Runnable[1];
+        Runnable[] refreshResults = new Runnable[1];
+        int[] visibleLimit = {RECOVERY_BATCH_SIZE};
+        renderResults[0] = () -> {
+            if (components.isEmpty()) {
+                if (dialogHolder[0] != null) {
+                    dialogHolder[0].dismiss();
+                }
+                return;
+            }
+            String query = recoverySearch.getText().toString().trim().toLowerCase(Locale.ROOT);
+            list.removeAllViews();
+            int visible = 0;
+            int matched = 0;
+            for (CandidateActivity candidate : components) {
+                if (!matchesRecoveryQuery(candidate, query)) {
+                    continue;
+                }
+                matched++;
+                if (visible >= visibleLimit[0]) {
+                    continue;
+                }
+                list.addView(createRecoveryRow(candidate, refreshResults[0]));
+                visible++;
+            }
+            resultSummary.setText(query.isEmpty()
+                    ? "显示 " + visible + " / " + components.size() + " 个已关闭组件"
+                    : "匹配 " + matched + " 个，显示 " + visible + " 个");
+            if (matched == 0) {
+                TextView empty = text("没有匹配的已关闭组件", 14,
+                        R.color.app_text_secondary, false);
+                empty.setGravity(Gravity.CENTER);
+                empty.setPadding(dp(20), dp(52), dp(20), dp(52));
+                list.addView(empty, matchWrap());
+            }
+            if (visible < matched) {
+                int nextCount = Math.min(RECOVERY_BATCH_SIZE, matched - visible);
+                Button loadMore = compactButton("继续显示 " + nextCount + " 个");
+                loadMore.setOnClickListener(view -> {
+                    visibleLimit[0] += RECOVERY_BATCH_SIZE;
+                    renderResults[0].run();
+                });
+                list.addView(loadMore, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
+            }
+        };
+        refreshResults[0] = () -> {
+            components.clear();
+            components.addAll(ComponentController.rememberedDisabled(this));
+            disabledComponentCount = components.size();
+            disabledComponentsButton.setText(disabledComponentCount > 0
+                    ? "组件恢复 " + disabledComponentCount : "组件恢复");
+            renderResults[0].run();
+        };
+        recoverySearch.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                visibleLimit[0] = RECOVERY_BATCH_SIZE;
+                uiHandler.removeCallbacks(renderResults[0]);
+                uiHandler.postDelayed(renderResults[0], SEARCH_RENDER_DELAY_MS);
+            }
+            @Override public void afterTextChanged(Editable s) { }
+        });
         AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("组件恢复 · " + components.size())
-                .setView(scroll)
+                .setTitle("组件恢复")
+                .setView(content)
                 .setNegativeButton("关闭", null)
                 .create();
         dialogHolder[0] = dialog;
+        renderResults[0].run();
+        dialog.setOnDismissListener(ignored -> uiHandler.removeCallbacks(renderResults[0]));
         dialog.show();
     }
 
-    private View createRecoveryRow(
-            CandidateActivity candidate, LinearLayout list, AlertDialog[] dialogHolder) {
+    private boolean matchesRecoveryQuery(CandidateActivity candidate, String query) {
+        if (query.isEmpty()) {
+            return true;
+        }
+        return candidate.label.toLowerCase(Locale.ROOT).contains(query)
+                || candidate.packageName.toLowerCase(Locale.ROOT).contains(query)
+                || candidate.activityName.toLowerCase(Locale.ROOT).contains(query)
+                || candidate.componentName().toLowerCase(Locale.ROOT).contains(query);
+    }
+
+    private View createRecoveryRow(CandidateActivity candidate, Runnable refreshResults) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -1651,8 +1842,8 @@ public final class MainActivity extends Activity {
         action.setOnClickListener(view -> {
             if (!ComponentController.isDisabled(this, candidate)) {
                 ComponentController.forgetDisabled(this, candidate);
-                list.removeView(row);
                 reloadHistory();
+                refreshResults.run();
                 Toast.makeText(this, "恢复记录已移除", Toast.LENGTH_SHORT).show();
                 return;
             }
@@ -1662,7 +1853,7 @@ public final class MainActivity extends Activity {
                             + "\n\n恢复后，该 Activity 会重新参与系统打开方式匹配。")
                     .setNegativeButton("取消", null)
                     .setPositiveButton("恢复启用", (confirmDialog, which) ->
-                            restoreFromRecoveryList(candidate, row, list, action, dialogHolder))
+                            restoreFromRecoveryList(candidate, action, refreshResults))
                     .show();
         });
         row.addView(action, wrap48());
@@ -1671,10 +1862,8 @@ public final class MainActivity extends Activity {
 
     private void restoreFromRecoveryList(
             CandidateActivity candidate,
-            View row,
-            LinearLayout list,
             Button action,
-            AlertDialog[] dialogHolder) {
+            Runnable refreshResults) {
         action.setEnabled(false);
         action.setText("恢复中");
         new Thread(() -> {
@@ -1682,12 +1871,9 @@ public final class MainActivity extends Activity {
             runOnUiThread(() -> {
                 if (result.success) {
                     ComponentController.forgetDisabled(this, candidate);
-                    list.removeView(row);
                     reloadHistory();
+                    refreshResults.run();
                     Toast.makeText(this, "Activity 已恢复启用", Toast.LENGTH_SHORT).show();
-                    if (list.getChildCount() == 0 && dialogHolder[0] != null) {
-                        dialogHolder[0].dismiss();
-                    }
                     return;
                 }
                 action.setEnabled(true);
@@ -1702,16 +1888,24 @@ public final class MainActivity extends Activity {
     }
 
     private Drawable loadActivityIcon(CandidateActivity candidate) {
+        Drawable.ConstantState cached = activityIconCache.get(candidate.componentName());
+        if (cached != null) {
+            return cached.newDrawable(getResources()).mutate();
+        }
+        Drawable drawable = null;
         try {
-            return getPackageManager().getActivityIcon(
+            drawable = getPackageManager().getActivityIcon(
                     new ComponentName(candidate.packageName, candidate.activityName));
         } catch (Exception ignored) {
             try {
-                return getPackageManager().getApplicationIcon(candidate.packageName);
+                drawable = getPackageManager().getApplicationIcon(candidate.packageName);
             } catch (Exception ignoredAgain) {
-                return null;
             }
         }
+        if (drawable != null && drawable.getConstantState() != null) {
+            activityIconCache.put(candidate.componentName(), drawable.getConstantState());
+        }
+        return drawable;
     }
 
     private TextView detailLine(String label, String value) {
