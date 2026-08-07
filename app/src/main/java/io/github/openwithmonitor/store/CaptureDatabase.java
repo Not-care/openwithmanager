@@ -134,6 +134,11 @@ public final class CaptureDatabase extends SQLiteOpenHelper {
         getWritableDatabase().delete(TABLE, null, null);
     }
 
+    public synchronized boolean delete(long id) {
+        return getWritableDatabase().delete(
+                TABLE, "id = ?", new String[]{Long.toString(id)}) > 0;
+    }
+
     public synchronized void clearGroup(String group) {
         ArrayList<Long> ids = new ArrayList<>();
         try (Cursor cursor = getReadableDatabase().query(
